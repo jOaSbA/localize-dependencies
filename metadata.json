@@ -70,9 +70,9 @@
       "kicad_version": "9.0",
       "runtime": "ipc",
       "download_url": "https://github.com/jOaSbA/localize-dependencies/releases/download/v1.1.0/localize-dependencies-1.1.0.zip",
-      "download_sha256": "37d6f0748532d384b52b3a1bab8fe9f7b32cca17f1d9e4adf6947dc6d7b01cfa",
-      "download_size": 27350,
-      "install_size": 80717
+      "download_sha256": "c6c28c4128230f6219fc2e18df4e23e78cd191db9164a8534c473cf7f88cbbdd",
+      "download_size": 27408,
+      "install_size": 80892
     }
   ]
 }
