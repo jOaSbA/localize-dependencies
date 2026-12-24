@@ -104,8 +104,8 @@ def _parse_list(text, i):
     n = len(text)
     node = Node("list")
     node.start = i
-    assert text[i] == "("
-    i += 1
+    if text[i] == "(":
+        i += 1
     while i < n:
         ch = text[i]
         if ch in WHITESPACE:
@@ -114,7 +114,9 @@ def _parse_list(text, i):
         if ch == ")":
             node.end = i + 1
             return node, i + 1
-        if ch == "(":
+        # KiCad 9 pre-releases left out this "(", and KiCad still reads it
+        if ch == "(" or (text.startswith("filter_ratio ", i)
+                         and node.head() == "teardrops"):
             child, i = _parse_list(text, i)
             node.children.append(child)
             continue
