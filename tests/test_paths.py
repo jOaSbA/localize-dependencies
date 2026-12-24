@@ -174,6 +174,46 @@ def test_missing_config_dir_is_empty_not_an_error():
         assert portability._config_dirs() == []
 
 
+def test_config_dirs_only_the_running_kicad_version():
+    with tmp() as root, env(KICAD_CONFIG_HOME=root):
+        for v in ("6.0", "9.0", "10.0"):
+            os.makedirs(os.path.join(root, v))
+        assert [os.path.basename(d) for d in portability._config_dirs("9.0.6")] == \
+            ["9.0"]
+
+
+def test_running_version_without_a_table_ignores_other_versions():
+    with tmp() as root, env(KICAD_CONFIG_HOME=root):
+        os.makedirs(os.path.join(root, "9.0"))
+        write(os.path.join(root, "10.0", "fp-lib-table"),
+              table("fp", ("Mine", "KiCad", "/lib10.pretty")))
+        assert portability.resolve_lib(root, "fp-lib-table", "Mine", "9.0") == (None, None)
+        assert portability.resolve_lib(root, "fp-lib-table", "Mine", "10.0")[0] == \
+            "/lib10.pretty"
+
+
+def test_scan_uses_running_kicad_versions_global_table():
+    with tmp() as root, env(KICAD_CONFIG_HOME=os.path.join(root, "cfg")):
+        cfg = os.path.join(root, "cfg")
+        lib9 = os.path.join(root, "lib9.pretty")
+        write(os.path.join(lib9, "R.kicad_mod"), '(footprint "R")\n')
+        write(os.path.join(cfg, "9.0", "fp-lib-table"),
+              table("fp", ("Mine", "KiCad", fwd(lib9))))
+        write(os.path.join(cfg, "10.0", "fp-lib-table"),
+              table("fp", ("Mine", "KiCad",
+                           fwd(os.path.join(root, "lib10.pretty")))))
+        proj = os.path.join(root, "proj")
+        write(os.path.join(proj, "board.kicad_pcb"),
+              '(kicad_pcb\n\t(footprint "Mine:R" (property "Reference" "R1"))\n)\n')
+        row = [r for r in portability.scan_items(proj, kicad_version="9.0")
+               if r["type"] == "footprint"][0]
+        assert row["source"] == fwd(lib9), row
+        assert row["status"] == "external", row
+        # Without the running version it reads the newest (10.0) table.
+        assert [r for r in portability.scan_items(proj)
+                if r["type"] == "footprint"][0]["status"] == "missing"
+
+
 # --- fix D: KiCad 10 nested tables, newest version only -----------------------
 
 def _kicad10_layout(root):

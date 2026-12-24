@@ -31,6 +31,24 @@ def test_install_share_picks_newest():
         shutil.rmtree(root)
 
 
+def test_install_share_prefers_running_version():
+    root = tempfile.mkdtemp()
+    real = portability._INSTALL_GLOBS
+    try:
+        for v in VERSIONS:
+            os.makedirs(os.path.join(root, v, "share", "kicad"))
+        portability._INSTALL_GLOBS = (os.path.join(root, "*", "share", "kicad"),)
+        assert portability._install_share("9.0.6") == \
+            os.path.join(root, "9.0", "share", "kicad")
+        assert portability._install_share("6.0") == \
+            os.path.join(root, "6.0", "share", "kicad")
+        assert portability._install_share() == \
+            os.path.join(root, "10.0", "share", "kicad")
+    finally:
+        portability._INSTALL_GLOBS = real
+        shutil.rmtree(root)
+
+
 def test_config_dirs_newest_first():
     root = tempfile.mkdtemp()
     var = "APPDATA" if os.name == "nt" else "HOME"

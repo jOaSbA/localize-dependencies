@@ -30,7 +30,8 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "plugins"))
 import portability  # noqa: E402
 
-DEMOS = ("pic_programmer", "openair-max")
+# Demos KiCad 9 does not ship. On 10 and later a missing one is a failure.
+KICAD10_DEMOS = {"openair-max"}
 
 # Known gap, not a regression: localizing remaps the board's footprints but
 # not the schematic's Footprint fields, so ERC flags every one of them.
@@ -151,7 +152,7 @@ def _check_demo(demo):
 
         # The plugin reads the same stock tables KiCad does, not the user's.
         real_config_dirs = portability._config_dirs
-        portability._config_dirs = lambda: [os.path.join(full_cfg, ver)]
+        portability._config_dirs = lambda *_: [os.path.join(full_cfg, ver)]
         try:
             before = _kicad_verdict(proj, dict(os.environ, KICAD_CONFIG_HOME=full_cfg),
                                     work, "before")
@@ -209,6 +210,12 @@ def _run(demo):
     if reason:
         if os.environ.get("REQUIRE_KICAD"):   # CI: a skip must not pass as green
             raise AssertionError(reason)
+        if "pytest" in sys.modules:
+            import pytest
+            pytest.skip(reason)
+        raise _Skip(reason)
+    if demo in KICAD10_DEMOS and int(_cli_version_dir().split(".")[0]) < 10:
+        reason = demo + " ships with KiCad 10 and later"
         if "pytest" in sys.modules:
             import pytest
             pytest.skip(reason)
