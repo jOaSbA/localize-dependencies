@@ -82,11 +82,24 @@ def _version_key(path):
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
-def _install_share():
+def _major_minor(version):
+    """'9.0.6' / '9.0' -> (9, 0), or None when there is no version."""
+    if not version:
+        return None
+    m = re.search(r"(\d+)\.(\d+)", str(version))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _install_share(kicad_version=None):
     hits = []
     for pat in _INSTALL_GLOBS:
         hits.extend(p for p in glob.glob(pat) if os.path.isdir(p))
-    hits.sort(key=_version_key, reverse=True)
+    # Several KiCad versions can be installed side by side. The plugin runs
+    # inside one of them, so prefer that install's share folder in case the
+    # config it reads references another version's stock libraries.
+    want = _major_minor(kicad_version)
+    hits.sort(key=lambda p: (_version_key(p) == want if want else False,
+                             _version_key(p)), reverse=True)
     return hits[0] if hits else None
 
 
@@ -106,12 +119,12 @@ def _versioned_env(name):
     return max(hits)[1] if hits else None
 
 
-def make_resolver(project_dir):
+def make_resolver(project_dir, kicad_version=None):
     """Return resolve(raw)->absolute path, expanding ${KIPRJMOD}, KiCad library
     dir vars, and any environment variables. Falls back to the KiCad install
     share dir for unset ${KICAD*_{3DMODEL,FOOTPRINT,SYMBOL}_DIR} (common: the
     plugin runs in a separate process without those set)."""
-    share = _install_share()
+    share = _install_share(kicad_version)
     env_model = {v: os.environ[v] for v in _MODEL_DIR_VARS
                  if os.environ.get(v) and os.path.isdir(os.environ[v])}
     fallbacks = {}   # var-suffix -> dir
@@ -181,10 +194,14 @@ def _config_base():
                         or os.path.expanduser("~/.config"), "kicad")
 
 
-def _config_dirs():
+def _config_dirs(kicad_version=None):
     base = _config_base()
-    return sorted(glob.glob(os.path.join(base, "*")), key=_version_key,
+    dirs = sorted(glob.glob(os.path.join(base, "*")), key=_version_key,
                   reverse=True) if os.path.isdir(base) else []
+    # A running KiCad only ever reads its own version's folder.
+    want = _major_minor(kicad_version)
+    own = [d for d in dirs if want and _version_key(os.path.basename(d)) == want]
+    return own or dirs
 
 
 @functools.lru_cache(maxsize=64)
@@ -203,7 +220,7 @@ def _table_rows(path, stamp):
     return rows
 
 
-def _find_in_table(path, nickname, resolve, seen):
+def _find_in_table(path, nickname, resolve, seen, kicad_version=None):
     """(uri, type) for `nickname` in one table, following KiCad 10's nested
     (type "Table") entries. The KiCad 10 global table holds the stock libraries
     only through such an entry pointing at the install's template table."""
@@ -221,37 +238,37 @@ def _find_in_table(path, nickname, resolve, seen):
             return uri, typ
     for uri in nested:
         sub = resolve(uri)
-        share = _install_share()
+        share = _install_share(kicad_version)
         if not os.path.isfile(sub) and share:
             # The stock-table entry holds the absolute path of the install that
             # wrote it, which points nowhere once KiCad is reinstalled elsewhere.
             sub = os.path.join(share, "template", os.path.basename(sub))
-        hit = _find_in_table(sub, nickname, resolve, seen)
+        hit = _find_in_table(sub, nickname, resolve, seen, kicad_version)
         if hit:
             return hit
     return None
 
 
-def resolve_lib(project_dir, table_name, nickname):
+def resolve_lib(project_dir, table_name, nickname, kicad_version=None):
     """(uri, type) of a library nickname, found the way KiCad does: the project
-    table first, then the global table of the newest KiCad version that has
-    one. Older versions' tables are left alone; KiCad never reads them, and
-    their stale ${KICAD9_*} entries are what issue #2 tripped over.
-    (None, None) if no table has it."""
-    resolve = make_resolver(project_dir)
+    table first, then the global table of the running KiCad version (when
+    known, else the newest version that has one). Older versions' tables are
+    left alone; KiCad never reads them, and their stale ${KICAD9_*} entries are
+    what issue #2 tripped over. (None, None) if no table has it."""
+    resolve = make_resolver(project_dir, kicad_version)
     tables = [os.path.join(project_dir, table_name)]
-    tables += [os.path.join(d, table_name) for d in _config_dirs()
+    tables += [os.path.join(d, table_name) for d in _config_dirs(kicad_version)
                if os.path.isfile(os.path.join(d, table_name))][:1]
     for t in tables:
-        hit = _find_in_table(t, nickname, resolve, set())
+        hit = _find_in_table(t, nickname, resolve, set(), kicad_version)
         if hit:
             return hit
     return None, None
 
 
-def resolve_lib_uri(project_dir, table_name, nickname):
+def resolve_lib_uri(project_dir, table_name, nickname, kicad_version=None):
     """uri of a library nickname, or None. See resolve_lib()."""
-    return resolve_lib(project_dir, table_name, nickname)[0]
+    return resolve_lib(project_dir, table_name, nickname, kicad_version)[0]
 
 
 def _supported(lib_type):
@@ -305,16 +322,16 @@ def add_lib_entries(session, kind, entries):
         write_validated(session, path, new_text, is_new=True)
 
 
-def classify(raw, project_dir):
+def classify(raw, project_dir, kicad_version=None):
     """external / standard / local / missing for a raw model path."""
     if raw.startswith(EMBEDDED):
         return "local"
-    resolved = make_resolver(project_dir)(raw)
+    resolved = make_resolver(project_dir, kicad_version)(raw)
     if _inside(resolved, project_dir):
         return "local"
     if not os.path.isfile(resolved):
         return "missing"
-    share = _install_share()
+    share = _install_share(kicad_version)
     is_std = bool(re.search(r"\$[{(]KICAD\d*_3DMODEL_DIR[)}]", raw)) or bool(
         share and _inside(resolved, share))
     return "standard" if is_std else "external"
@@ -605,9 +622,13 @@ def _symbol_refs(sym):
     return refs
 
 
-def scan_items(project_dir, include_standard=False):
+def scan_items(project_dir, include_standard=False, kicad_version=None):
     """One row per symbol, footprint, and 3D model, each with a stable selection
     key. Read-only. A row is a dict: type, ref, name, source, status, key, wanted.
+
+    `kicad_version` is the running KiCad's version (e.g. "9.0"); when several
+    versions are installed it makes table and install lookup use that one's
+    files instead of the newest install's.
 
     Keys encode document order so apply() can find the same node again:
       symbol    ('symbol', sch_rel, instance_index)
@@ -615,13 +636,13 @@ def scan_items(project_dir, include_standard=False):
       model     ('model', pcb_rel, footprint_index, model_index)
     """
     rows = []
-    resolve = make_resolver(project_dir)
+    resolve = make_resolver(project_dir, kicad_version)
 
     def lib_status(table, nick):
-        uri, typ = resolve_lib(project_dir, table, nick)
+        uri, typ = resolve_lib(project_dir, table, nick, kicad_version)
         if uri and not _supported(typ):
             return uri, "unsupported"
-        return uri, classify_lib(uri, project_dir)
+        return uri, classify_lib(uri, project_dir, kicad_version)
 
     for sch in _schematics(project_dir):
         rel = os.path.relpath(sch, project_dir).replace(os.sep, "/")
@@ -659,7 +680,7 @@ def scan_items(project_dir, include_standard=False):
                 if not (model.children[1:] and model.children[1].kind == "atom"):
                     continue
                 raw = model.children[1].value
-                mcat = classify(raw, project_dir)
+                mcat = classify(raw, project_dir, kicad_version)
                 rows.append({"type": "model", "ref": ref,
                              "name": os.path.basename(raw.replace("\\", "/")),
                              "source": raw, "status": mcat,
@@ -730,12 +751,12 @@ def _place_model(session, resolved):
     return "${KIPRJMOD}/" + "/".join(parts + [new_stem + ext]), copied
 
 
-def localize_models(session, rows):
+def localize_models(session, rows, kicad_version=None):
     """Copy the selected 3D models into packages3D/ and remap their (model "...")
     paths. `rows` are the selected scan_items() rows of type 'model'. File-level
     path; the live IPC path lives in the action layer."""
     project_dir = session.project_dir
-    resolve = make_resolver(project_dir)
+    resolve = make_resolver(project_dir, kicad_version)
     keys = {r["key"] for r in rows if r["type"] == "model"}
     if not keys:
         return {"files_copied": 0, "remapped": 0, "unique_sources": 0}
@@ -775,16 +796,16 @@ LOCAL_LIB_DIRNAME = "libs"
 LOCAL_SUFFIX = "_local"
 
 
-def classify_lib(uri, project_dir):
+def classify_lib(uri, project_dir, kicad_version=None):
     """external / standard / local / missing for a library uri."""
     if not uri:
         return "missing"
-    resolved = make_resolver(project_dir)(uri)
+    resolved = make_resolver(project_dir, kicad_version)(uri)
     if _inside(resolved, project_dir):
         return "local"
     if not os.path.exists(resolved):
         return "missing"
-    share = _install_share()
+    share = _install_share(kicad_version)
     is_std = bool(re.search(r"\$[{(]KICAD\d*_(FOOTPRINT|SYMBOL)_DIR[)}]", uri)) or bool(
         share and _inside(resolved, share))
     return "standard" if is_std else "external"
@@ -794,13 +815,13 @@ def _wanted(cat, include_standard):
     return cat == "external" or (cat == "standard" and include_standard)
 
 
-def localize_footprints(session, rows):
+def localize_footprints(session, rows, kicad_version=None):
     """Copy the selected footprints into ${KIPRJMOD}/libs/<nick>_local.pretty,
     register those libraries in fp-lib-table, and remap the selected footprint
     IDs. Per-item: only the checked footprints move, and both the original and
     the _local nickname stay valid, so unselected footprints are untouched."""
     project_dir = session.project_dir
-    resolve = make_resolver(project_dir)
+    resolve = make_resolver(project_dir, kicad_version)
     keys = {r["key"] for r in rows if r["type"] == "footprint"}
     if not keys:
         return {"libraries": 0, "files_copied": 0, "remapped": 0}
@@ -828,7 +849,8 @@ def localize_footprints(session, rows):
             nick, name = atom.value.split(":", 1)
             if nick not in src_dir_cache:
                 src_dir_cache[nick] = resolve(
-                    resolve_lib_uri(project_dir, "fp-lib-table", nick) or "")
+                    resolve_lib_uri(project_dir, "fp-lib-table", nick,
+                                    kicad_version) or "")
                 local_of[nick] = _local_nick(
                     project_dir, "fp-lib-table", nick,
                     lambda n: "${{KIPRJMOD}}/{}/{}{}".format(
@@ -889,7 +911,7 @@ def _update_footprint_fields(session, moved):
             write_validated(session, sch, editor.result())
 
 
-def localize_symbols(session, rows):
+def localize_symbols(session, rows, kicad_version=None):
     """Localize the libraries of the selected symbols. `rows` are the selected
     scan_items() rows of type 'symbol'.
 
@@ -899,7 +921,7 @@ def localize_symbols(session, rows):
     cache entries together. Splitting one library across two nicknames would
     leave the embedded symbol cache inconsistent, so we keep it whole."""
     project_dir = session.project_dir
-    resolve = make_resolver(project_dir)
+    resolve = make_resolver(project_dir, kicad_version)
 
     nicks = set()
     for r in rows:
@@ -911,7 +933,7 @@ def localize_symbols(session, rows):
     src_file = {}   # nick -> resolved source .kicad_sym
     local_of = {}   # nick -> local nickname
     for nick in nicks:
-        uri, typ = resolve_lib(project_dir, "sym-lib-table", nick)
+        uri, typ = resolve_lib(project_dir, "sym-lib-table", nick, kicad_version)
         if uri and _supported(typ):
             src_file[nick] = resolve(uri)
             local_of[nick] = _local_nick(
@@ -970,7 +992,7 @@ def localize_symbols(session, rows):
 
 # --- dispatcher --------------------------------------------------------------
 
-def apply_selection(session, rows):
+def apply_selection(session, rows, kicad_version=None):
     """Localize the given selection of scan_items() rows. Symbols and footprints
     are file-level; models are handled here too (file-level) unless the caller
     localizes them live over IPC instead. Returns {scope: summary}."""
@@ -979,9 +1001,9 @@ def apply_selection(session, rows):
     fps = [r for r in rows if r["type"] == "footprint"]
     models = [r for r in rows if r["type"] == "model"]
     if syms:
-        result["symbols"] = localize_symbols(session, syms)
+        result["symbols"] = localize_symbols(session, syms, kicad_version)
     if fps:
-        result["footprints"] = localize_footprints(session, fps)
+        result["footprints"] = localize_footprints(session, fps, kicad_version)
     if models:
-        result["models"] = localize_models(session, models)
+        result["models"] = localize_models(session, models, kicad_version)
     return result

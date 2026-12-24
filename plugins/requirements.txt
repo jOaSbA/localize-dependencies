@@ -1,3 +1,6 @@
+# The plugin only uses GetOpenDocuments and GetVersion (present since KiCad
+# 9.0), whose messages are unchanged in KiCad 10, so this one kipy requirement
+# covers both; the newer commands in kipy are simply not called.
 kicad-python>=0.7.1
 # wxPython publishes no Linux wheels, and KiCad installs with --only-binary
 # :all:, so on Linux this line has no candidate and aborts the whole resolve

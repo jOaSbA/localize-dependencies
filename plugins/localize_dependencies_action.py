@@ -1,4 +1,4 @@
-# Localize Dependencies - KiCad 10 IPC action plugin
+# Localize Dependencies - KiCad 9+ IPC action plugin
 #
 # Makes a KiCad project self-contained by copying its external symbol,
 # footprint, and 3D-model dependencies into project-local libraries and
@@ -78,11 +78,12 @@ def _localizable(row):
 
 
 class LocalizeDialog(wx.Dialog):
-    def __init__(self, project_dir, rows):
+    def __init__(self, project_dir, rows, kicad_version=None):
         super().__init__(None, title=TITLE,
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.project_dir = project_dir
         self.rows = rows
+        self.kicad_version = kicad_version
         self.sort_col = COL_TYPE
         self.sort_asc = True
         self._populating = False
@@ -313,7 +314,8 @@ class LocalizeDialog(wx.Dialog):
         busy = wx.BusyCursor()
         try:
             session = portability.Session(self.project_dir)
-            result = portability.apply_selection(session, selected)
+            result = portability.apply_selection(session, selected,
+                                                 self.kicad_version)
             session.save_manifest(result)
         except Exception as exc:
             del busy
@@ -387,7 +389,9 @@ class LocalizeDialog(wx.Dialog):
 
     def refresh(self):
         busy = wx.BusyCursor()  # spinning cursor while the project is re-scanned
-        self.rows = portability.scan_items(self.project_dir, self.include_std.GetValue())
+        self.rows = portability.scan_items(self.project_dir,
+                                           self.include_std.GetValue(),
+                                           self.kicad_version)
         self._checked = {r["key"] for r in self.rows if r["status"] == "external"}
         if self.include_std.GetValue():
             self._checked |= {r["key"] for r in self.rows if r["status"] == "standard"}
@@ -414,6 +418,13 @@ def main():
         )
         return
 
+    kicad_version = None
+    try:
+        ver = kicad.get_version()
+        kicad_version = "{}.{}".format(ver.major, ver.minor)
+    except Exception:
+        pass    # unknown version: fall back to the newest install/config
+
     project_dir = _project_dir(board)
     if not project_dir:
         wx.MessageBox(
@@ -427,14 +438,14 @@ def main():
     # released the moment before the window is shown.
     busy = wx.BusyCursor()
     try:
-        rows = portability.scan_items(project_dir)
+        rows = portability.scan_items(project_dir, kicad_version=kicad_version)
     except Exception as exc:
         del busy
         wx.MessageBox("Could not read the project:\n{}".format(exc),
                       TITLE, wx.OK | wx.ICON_ERROR)
         return
 
-    dlg = LocalizeDialog(project_dir, rows)
+    dlg = LocalizeDialog(project_dir, rows, kicad_version)
     attach_to_kicad(dlg, foreground_hwnd, board)
     attach_to_stage_manager(dlg)
     dlg.CentreOnScreen()
