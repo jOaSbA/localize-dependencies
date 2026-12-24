@@ -344,10 +344,18 @@ class LocalizeDialog(wx.Dialog):
                 r["files_copied"], r["remapped"]))
 
         self.refresh()
-        self._msg("Localized:\n\n" + "\n".join(parts) +
+        missing = sum(1 for r in self.rows if r["status"] == "missing")
+        unsupported = sum(1 for r in self.rows if r["status"] == "unsupported")
+        left = ""
+        if missing or unsupported:
+            left = ("\n\nThe project is not fully self-contained yet:\n"
+                    "{} missing, {} in libraries that can't be copied.\n"
+                    "Sort the list by Status to find them.".format(
+                        missing, unsupported))
+        self._msg("Localized:\n\n" + "\n".join(parts) + left +
                   "\n\nTo see the changes, close the Schematic and PCB editors "
                   "without saving, then reopen the project.",
-                  wx.OK | wx.ICON_INFORMATION)
+                  wx.OK | (wx.ICON_WARNING if left else wx.ICON_INFORMATION))
 
     def on_revert(self, _evt):
         if self._msg(

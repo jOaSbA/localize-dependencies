@@ -63,7 +63,8 @@ The controls that need explaining:
 - **Revert** undoes every run and removes the local copies.
 
 Only rows marked *external* or *standard lib* can be ticked. Grey rows are
-already local, missing, or in a library that isn't in KiCad's own format.
+already local, missing, or in a library that isn't in KiCad's own format. After a
+run, the summary counts what is still missing or can't be copied.
 
 ### Where things go
 
@@ -71,7 +72,7 @@ already local, missing, or in a library that isn't in KiCad's own format.
 | --- | --- | --- |
 | Symbols | `libs/<name>_local.kicad_sym` | `sym-lib-table`, the schematics |
 | Footprints | `libs/<name>_local.pretty/` | `fp-lib-table`, the board, the schematics' Footprint fields |
-| 3D models | `packages3D/` | the board |
+| 3D models | `packages3D/` | the board, the copied footprints |
 
 ![The summary after a run, with the number of libraries, files and references per type.](docs/result.png)
 

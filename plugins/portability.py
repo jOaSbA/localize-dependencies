@@ -751,6 +751,49 @@ def _place_model(session, resolved):
     return "${KIPRJMOD}/" + "/".join(parts + [new_stem + ext]), copied
 
 
+def _local_model(project_dir, resolved):
+    """${KIPRJMOD} path of the copy _place_model() made of `resolved`, or None."""
+    subdir = os.path.basename(os.path.dirname(resolved))
+    parts = [LOCAL_3D_DIRNAME] + ([subdir] if subdir else [])
+    stem, ext = os.path.splitext(os.path.basename(resolved))
+    name, count = stem + ext, 0
+    while os.path.isfile(os.path.join(project_dir, *(parts + [name]))):
+        if filecmp.cmp(resolved, os.path.join(project_dir, *(parts + [name])),
+                       shallow=False):
+            return "${KIPRJMOD}/" + "/".join(parts + [name])
+        count += 1
+        name = "{}_{}{}".format(stem, count, ext)
+    return None
+
+
+def _update_library_models(session, kicad_version=None):
+    """Point the copied footprints at the copied models, or Update Footprints
+    from Library would put the external paths back on the board."""
+    project_dir = session.project_dir
+    resolve = make_resolver(project_dir, kicad_version)
+    for rel in list(session._created_files):
+        path = os.path.join(project_dir, rel)
+        # A copy the user edited since stays theirs, so Revert still warns.
+        if (not rel.endswith(".kicad_mod") or not os.path.isfile(path)
+                or _sha256(path) != session._hashes.get(rel)):
+            continue
+        text = _read(path)
+        editor = sexpr.Editor(text)
+        touched = False
+        for model in sexpr.parse(text).find_all("model"):
+            if not model.children[1:] or model.children[1].value.startswith(EMBEDDED):
+                continue
+            resolved = resolve(model.children[1].value)
+            if _inside(resolved, project_dir) or not os.path.isfile(resolved):
+                continue
+            local = _local_model(project_dir, resolved)
+            if local:
+                editor.replace_atom(model.children[1], local, force_quote=True)
+                touched = True
+        if touched:
+            write_validated(session, path, editor.result())
+
+
 def localize_models(session, rows, kicad_version=None):
     """Copy the selected 3D models into packages3D/ and remap their (model "...")
     paths. `rows` are the selected scan_items() rows of type 'model'. File-level
@@ -1006,4 +1049,6 @@ def apply_selection(session, rows, kicad_version=None):
         result["footprints"] = localize_footprints(session, fps, kicad_version)
     if models:
         result["models"] = localize_models(session, models, kicad_version)
+    if fps or models:
+        _update_library_models(session, kicad_version)
     return result
