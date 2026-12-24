@@ -68,6 +68,26 @@ def test_failed_run_tells_the_user_to_revert():
         shutil.rmtree(root)
 
 
+def test_result_counts_what_could_not_be_localized():
+    root, proj = _project()
+    try:
+        pcb = os.path.join(proj, "board.kicad_pcb")
+        dlg = _dialog(proj, [wx.YES])
+        dlg.on_run(None)
+        assert "self-contained" not in dlg.shown[-1], dlg.shown
+        dlg.Destroy()
+        portability.revert(proj, force=True)
+        text = _bytes(pcb).rstrip()[:-1] + \
+            b'\t(footprint "Gone:X" (property "Reference" "R7"))\n)\n'
+        _write(pcb, text, "wb")
+        dlg = _dialog(proj, [wx.YES])
+        dlg.on_run(None)
+        assert "1 missing, 0 in libraries" in dlg.shown[-1], dlg.shown
+        dlg.Destroy()
+    finally:
+        shutil.rmtree(root)
+
+
 def _edited_project():
     root, proj = _project()
     pcb = os.path.join(proj, "board.kicad_pcb")

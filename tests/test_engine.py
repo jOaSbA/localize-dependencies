@@ -685,5 +685,54 @@ def test_unedited_revert_still_removes_everything():
         assert not os.path.exists(os.path.join(proj, "libs"))
 
 
+def _footprint_with_model(root):
+    """Project whose board and library footprint both use an external model."""
+    model = fwd(os.path.join(root, "ext", "part.step"))
+    write(os.path.join(root, "ext", "part.step"), "step data")
+    proj = fp_project(root, '\t(footprint "Lib:R" (property "Reference" "R1")\n'
+                            '\t\t(model "{}"))\n'.format(model))
+    source = portability.resolve_lib_uri(proj, "fp-lib-table", "Lib")
+    write(os.path.join(source, "R.kicad_mod"),
+          '(footprint "R"\n\t(model "{}" (offset (xyz 0 0 0)))\n)\n'.format(model))
+    return proj, model, os.path.join(proj, "libs", "Lib_local.pretty", "R.kicad_mod")
+
+
+def test_copied_footprint_uses_the_copied_model_in_any_order():
+    for order in (("footprint", "model"), ("model", "footprint")):
+        with tmp() as root, env():
+            proj, _, copy = _footprint_with_model(root)
+            board = read(os.path.join(proj, "board.kicad_pcb"))
+            for kind in order:
+                localize(proj, rows(proj, kind))
+            assert '"${KIPRJMOD}/packages3D/ext/part.step" (offset' in read(copy), order
+            assert portability.revert(proj)["errors"] == []
+            assert read(os.path.join(proj, "board.kicad_pcb")) == board
+
+
+def test_copied_footprint_uses_the_renamed_model():
+    with tmp() as root, env():
+        proj, _, copy = _footprint_with_model(root)
+        write(os.path.join(proj, "packages3D", "ext", "part.step"), "another part")
+        localize(proj, rows(proj, "footprint") + rows(proj, "model"))
+        assert "packages3D/ext/part_1.step" in read(copy)
+
+
+def test_copied_footprint_keeps_a_model_that_was_not_selected():
+    with tmp() as root, env():
+        proj, model, copy = _footprint_with_model(root)
+        localize(proj, rows(proj, "footprint"))
+        assert model in read(copy)
+
+
+def test_edited_library_copy_is_not_rewritten():
+    with tmp() as root, env():
+        proj, model, copy = _footprint_with_model(root)
+        localize(proj, rows(proj, "footprint"))
+        write(copy, read(copy) + "\n")
+        localize(proj, rows(proj, "model"))
+        assert model in read(copy)
+        assert portability.revert_conflicts(proj) == ["libs/Lib_local.pretty/R.kicad_mod"]
+
+
 if __name__ == "__main__":
     run_all(globals())
