@@ -31,14 +31,15 @@ if sys.prefix != sys.base_prefix:
 import wx  # noqa: E402
 
 from kipy import KiCad
-from kipy.errors import ConnectionError as KiCadConnectionError
+from kipy.errors import ApiError, ConnectionError as KiCadConnectionError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import portability  # noqa: E402
-from _win_dialog import get_foreground_hwnd, attach_to_kicad  # noqa: E402
+from _win_dialog import make_tool_window  # noqa: E402
 from _mac_dialog import attach_to_stage_manager, prepare_app  # noqa: E402
 
 TITLE = "Localize Dependencies"
+API_TIMEOUT_MS = 30000  # kipy's 2 s default is too short for a busy KiCad
 
 COL_TYPE, COL_REF, COL_NAME, COL_SOURCE, COL_STATUS = range(5)
 _COL_TITLES = ("Type", "Reference", "Name", "Source", "Status")
@@ -80,7 +81,8 @@ def _localizable(row):
 class LocalizeDialog(wx.Dialog):
     def __init__(self, project_dir, rows, kicad_version=None):
         super().__init__(None, title=TITLE,
-                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
+                         | wx.STAY_ON_TOP)
         self.project_dir = project_dir
         self.rows = rows
         self.kicad_version = kicad_version
@@ -292,7 +294,7 @@ class LocalizeDialog(wx.Dialog):
         return [r for r in self.rows if _localizable(r) and r["key"] in self._checked]
 
     def _msg(self, text, style):
-        return wx.MessageBox(text, TITLE, style, self)
+        return wx.MessageBox(text, TITLE, style | wx.STAY_ON_TOP, self)
 
     def on_run(self, _evt):
         selected = self._selected_rows()
@@ -402,19 +404,18 @@ class LocalizeDialog(wx.Dialog):
 
 
 def main():
-    foreground_hwnd = get_foreground_hwnd()
     app = wx.App()  # noqa: F841
     prepare_app()
 
     try:
-        kicad = KiCad()
+        kicad = KiCad(timeout_ms=API_TIMEOUT_MS)
         board = kicad.get_board()
-    except KiCadConnectionError:
+    except (KiCadConnectionError, ApiError):
         wx.MessageBox(
             "Could not connect to KiCad.\n\n"
             "Enable the API server in Preferences > Plugins, and make sure a "
             "board is open in the PCB editor.",
-            TITLE, wx.OK | wx.ICON_ERROR,
+            TITLE, wx.OK | wx.ICON_ERROR | wx.STAY_ON_TOP,
         )
         return
 
@@ -430,7 +431,7 @@ def main():
         wx.MessageBox(
             "Could not determine the project directory.\n"
             "Save the project at least once, then run the plugin again.",
-            TITLE, wx.OK | wx.ICON_ERROR,
+            TITLE, wx.OK | wx.ICON_ERROR | wx.STAY_ON_TOP,
         )
         return
 
@@ -442,11 +443,11 @@ def main():
     except Exception as exc:
         del busy
         wx.MessageBox("Could not read the project:\n{}".format(exc),
-                      TITLE, wx.OK | wx.ICON_ERROR)
+                      TITLE, wx.OK | wx.ICON_ERROR | wx.STAY_ON_TOP)
         return
 
     dlg = LocalizeDialog(project_dir, rows, kicad_version)
-    attach_to_kicad(dlg, foreground_hwnd, board)
+    make_tool_window(dlg)
     attach_to_stage_manager(dlg)
     dlg.CentreOnScreen()
     del busy
