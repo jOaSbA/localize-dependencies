@@ -72,6 +72,18 @@ def test_quote_then_parse_round_trips():
         assert sexpr.parse("(a {})".format(sexpr.quote(s))).children[1].value == s, s
 
 
+def test_teardrop_without_opening_paren_is_read_and_kept():
+    text = ('(kicad_pcb (pad (teardrops (curved_edges no)filter_ratio 0.9)'
+            ' (enabled yes))) (footprint "Lib:R"))')
+    root = sexpr.parse(text)
+    teardrops = root.find("pad").find("teardrops")
+    assert [c.head() for c in teardrops.children[1:]] == \
+        ["curved_edges", "filter_ratio", "enabled"]
+    ed = sexpr.Editor(text)
+    ed.replace_atom(root.find("footprint").children[1], "Lib_local:R")
+    assert ed.result() == text.replace("Lib:R", "Lib_local:R")
+
+
 def test_malformed_input_is_rejected():
     for bad in ("", "   ", "a", "(a", "(a))", '(a "open)', "(a) b", "(a (b)"):
         try:
