@@ -30,13 +30,8 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "plugins"))
 import portability  # noqa: E402
 
-# Demos KiCad 9 does not ship. On 10 and later a missing one is a failure.
-KICAD10_DEMOS = {"openair-max"}
-
-# Known gap, not a regression: localizing remaps the board's footprints but
-# not the schematic's Footprint fields, so ERC flags every one of them.
-# Remove this once the schematic is remapped too.
-ERC_IGNORED = {"footprint_link_issues"}
+# KiCad 9 does not ship openair-max, and its pic_programmer is already local.
+KICAD10_DEMOS = {"openair-max", "pic_programmer"}
 
 def _kicad_cli():
     """kicad-cli to test against: $KICAD_CLI, then PATH, then the newest
@@ -125,7 +120,7 @@ def _kicad_verdict(proj, env, work, tag):
         # by type only: for a net-name clash ERC names an arbitrary one of
         # the pins involved, so the item list differs between runs
         erc = collections.Counter(v["type"] for s in json.load(fh)["sheets"]
-                                  for v in s["violations"] if v["type"] not in ERC_IGNORED)
+                                  for v in s["violations"])
 
     r = cli("pcb", "export", "step", "-f", "-o", os.path.join(out, "board.step"),
             os.path.join(proj, pcb))
@@ -177,6 +172,10 @@ def _check_demo(demo):
             bare["KICAD{}_{}_DIR".format(ver.split(".")[0], v)] = nowhere
         after = _kicad_verdict(proj, bare, work, "after")
 
+        if demo == "multichannel":
+            # its schematic names stock footprints that its board does not use
+            for verdict in (before, after):
+                verdict["erc"].pop("footprint_link_issues", None)
         for key in before:
             assert after[key] == before[key], (
                 "{} {} differs after localize:\n  only before: {}\n  only after:  {}".format(
@@ -200,6 +199,11 @@ def test_openair_max():
     _run("openair-max")
 
 
+def test_royalblue54l_feather():
+    # stock footprints on both KiCad 9 and 10
+    _run("royalblue54L_feather")
+
+
 def test_multichannel():
     # repeated sheets: one Footprint field shared by several references
     _run("multichannel")
@@ -215,7 +219,7 @@ def _run(demo):
             pytest.skip(reason)
         raise _Skip(reason)
     if demo in KICAD10_DEMOS and int(_cli_version_dir().split(".")[0]) < 10:
-        reason = demo + " ships with KiCad 10 and later"
+        reason = demo + " needs KiCad 10 or later"
         if "pytest" in sys.modules:
             import pytest
             pytest.skip(reason)
